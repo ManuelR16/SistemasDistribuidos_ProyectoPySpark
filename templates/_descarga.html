@@ -1,0 +1,35 @@
+<section class="card">
+  <h2>1. Descargar libros</h2>
+  <p>Descarga los primeros <em>n</em> libros .txt del top 100 de Project Gutenberg.</p>
+  <form method="post" action="/descargar">
+    <label>Cantidad de libros
+      <input type="number" name="n" min="1" max="100" value="{{ n_valor|default(5) }}" required>
+    </label>
+    <button type="submit">Descargar</button>
+  </form>
+
+  {% if error_descarga %}
+    <p class="error">{{ error_descarga }}</p>
+  {% endif %}
+
+  {% if resultado %}
+  <div class="resultado">
+    <p>
+      <strong>{{ resultado.descargados|length }}</strong> descargados,
+      <strong>{{ resultado.ya_existian|length }}</strong> ya estaban
+      {%- if resultado.sin_txt %}, <strong>{{ resultado.sin_txt|length }}</strong> omitidos por no tener .txt{% endif %}.
+    </p>
+    <ul class="lista">
+      {% for id, titulo in resultado.descargados %}
+        <li><span class="tag nuevo">nuevo</span>{{ titulo }}</li>
+      {% endfor %}
+      {% for id, titulo in resultado.ya_existian %}
+        <li><span class="tag">ya estaba</span>{{ titulo }}</li>
+      {% endfor %}
+      {% for id, titulo in resultado.sin_txt %}
+        <li><span class="tag omitido">sin .txt</span>{{ titulo }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</section>

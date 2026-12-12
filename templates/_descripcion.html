@@ -1,0 +1,55 @@
+<section class="card">
+  <h2>3. Describir un libro</h2>
+  <p>
+    Muestra las palabras más representativas de un libro: las de mayor peso TF-IDF,
+    es decir, las que ese libro repite mucho y los demás casi no usan.
+  </p>
+
+  {% if not hay_calculados %}
+    <p class="aviso">Primero calcula la matriz (sección 2): de ahí salen los vectores de pesos.</p>
+  {% endif %}
+
+  <form method="post" action="/describir">
+    <label class="ancho">Libro
+      <select name="libro" {% if not hay_calculados %}disabled{% endif %}>
+        {% for libro in libros %}
+          <option value="{{ libro.id }}"
+                  {% if not libro.listo %}disabled{% endif %}
+                  {% if libro.id == libro_sel|default('') %}selected{% endif %}>
+            {{ libro.titulo }}{% if not libro.listo %} (sin calcular){% endif %}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Número de palabras
+      <input type="number" name="n_palabras" min="1" max="100" value="{{ n_palabras|default(10) }}" required>
+    </label>
+    <button type="submit" {% if not hay_calculados %}disabled{% endif %}>Describir</button>
+  </form>
+
+  {% if error_descripcion %}
+    <p class="error">{{ error_descripcion }}</p>
+  {% endif %}
+
+  {% if descripcion %}
+  <div class="resultado">
+    {% if descripcion.palabras %}
+      <p class="titulo-libro">
+        <strong>{{ descripcion.titulo }}</strong><br>
+        Las {{ descripcion.palabras|length }} palabras más representativas:
+      </p>
+      <ol class="palabras">
+        {% for palabra, peso, porcentaje in descripcion.palabras %}
+          <li>
+            <span class="palabra">{{ palabra }}</span>
+            <span class="barra"><i style="width: {{ porcentaje }}%"></i></span>
+            <span class="peso">{{ "%.1f"|format(peso) }}</span>
+          </li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <p>Este libro no tiene palabras distintivas: todas las que usa también aparecen en los demás.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>

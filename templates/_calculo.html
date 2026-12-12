@@ -1,0 +1,55 @@
+<section class="card">
+  <h2>2. Calcular matriz de similitudes</h2>
+  <p>Calcula con PySpark los vectores de pesos y la matriz de similitudes, y los guarda en disco.</p>
+  <form method="post" action="/calcular">
+    <button type="submit">Calcular</button>
+  </form>
+  <p class="nota">Puede tardar de 20 a 60 segundos: Spark tiene que arrancar y procesar los libros.</p>
+
+  {% if error_calculo %}
+    <p class="error">{{ error_calculo }}</p>
+  {% endif %}
+
+  {% if resumen %}
+    <p class="exito">
+      Listo: <strong>{{ resumen.n_libros }}</strong> libros procesados,
+      <strong>{{ "{:,}".format(resumen.tam_vocabulario) }}</strong> palabras distintas,
+      en <strong>{{ resumen.segundos }} s</strong>.
+    </p>
+  {% elif matriz %}
+    <p class="estado">Última matriz calculada: {{ matriz.calculada }} · {{ matriz.n }} libros.</p>
+  {% endif %}
+
+  {% if matriz and total_libros != matriz.n %}
+    <p class="aviso">
+      Tu biblioteca tiene {{ total_libros }} libros, pero la matriz se calculó con {{ matriz.n }}.
+      Vuelve a calcular para incluirlos a todos.
+    </p>
+  {% endif %}
+
+  {% if matriz %}
+  <details class="matriz" {% if recien %}open{% endif %}>
+    <summary>Ver la matriz de similitudes ({{ matriz.n }} × {{ matriz.n }})</summary>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th></th>
+            {% for columna in matriz.columnas %}<th class="col"><span>{{ columna }}</span></th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for fila in matriz.filas %}
+          <tr>
+            <th class="fila" title="{{ fila.titulo }}">{{ fila.corto }}</th>
+            {% for celda in fila.celdas %}
+              <td class="{{ 'diag' if celda.diagonal else '' }}" style="--i: {{ celda.intensidad }}">{{ "%.3f"|format(celda.valor) }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+</section>

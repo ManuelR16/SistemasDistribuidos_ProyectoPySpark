@@ -1,0 +1,51 @@
+<section class="card">
+  <h2>4. Recomendar libros</h2>
+  <p>
+    Elige un libro que te gustó y te recomendamos los más parecidos,
+    según la matriz de similitudes guardada en disco.
+  </p>
+
+  {% if not hay_calculados %}
+    <p class="aviso">Primero calcula la matriz (sección 2): de ahí salen las similitudes.</p>
+  {% endif %}
+
+  <form method="post" action="/recomendar">
+    <label class="ancho">Libro que me gustó
+      <select name="libro_gusta" {% if not hay_calculados %}disabled{% endif %}>
+        {% for libro in libros %}
+          <option value="{{ libro.id }}"
+                  {% if not libro.listo %}disabled{% endif %}
+                  {% if libro.id == libro_gusta|default('') %}selected{% endif %}>
+            {{ libro.titulo }}{% if not libro.listo %} (sin calcular){% endif %}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>¿Cuántos recomendar?
+      <input type="number" name="n_recomendaciones" min="1" max="{{ max_recomendaciones }}"
+             value="{{ n_recomendaciones|default(3) }}" required>
+    </label>
+    <button type="submit" {% if not hay_calculados %}disabled{% endif %}>Recomendar</button>
+  </form>
+
+  {% if error_recomendacion %}
+    <p class="error">{{ error_recomendacion }}</p>
+  {% endif %}
+
+  {% if recomendacion %}
+  <div class="resultado">
+    <p class="titulo-libro">
+      Si te gustó <strong>{{ recomendacion.titulo }}</strong>, te recomendamos:
+    </p>
+    <ol class="recomendados">
+      {% for id, titulo, similitud, porcentaje in recomendacion.recomendados %}
+        <li>
+          <span class="nombre">{{ titulo }}</span>
+          <span class="barra"><i style="width: {{ porcentaje }}%"></i></span>
+          <span class="peso">{{ "%.3f"|format(similitud) }}</span>
+        </li>
+      {% endfor %}
+    </ol>
+  </div>
+  {% endif %}
+</section>

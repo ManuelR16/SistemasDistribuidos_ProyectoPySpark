@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Biblioteca Gutenberg con PySpark</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='estilos.css') }}">
+  </head>
+  <body>
+    <main>
+      <h1>Biblioteca Gutenberg con PySpark</h1>
+      <p class="sub">Libros en tu biblioteca: <strong>{{ total_libros }}</strong></p>
+
+      {% include "_descarga.html" %}
+      {% include "_calculo.html" %}
+      {% include "_descripcion.html" %}
+      {% include "_recomendacion.html" %}
+    </main>
+
+    <script>
+      document.querySelectorAll("form").forEach(function (f) {
+        f.addEventListener("submit", function () {
+          var b = f.querySelector("button[type=submit]");
+          b.disabled = true;
+          b.textContent = "Trabajando...";
+        });
+      });
+    </script>
+  </body>
+</html>
