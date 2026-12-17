@@ -1,14 +1,12 @@
 import json
+import math
 import os
 import string
 import sys
 import threading
 import time
 
-import numpy as np
-from pyspark.ml.feature import CountVectorizer, IDF, Normalizer, RegexTokenizer, StopWordsRemover
 from pyspark.sql import SparkSession
-from pyspark.sql import functions as F
 
 from descarga import cargar_catalogo
 
@@ -34,59 +32,71 @@ def crear_spark():
     spark = (
         SparkSession.builder
         .master("local[*]")
-        .appName("similitudes-libros")
+        .appName("similitudes-mapreduce")
         .config("spark.driver.memory", MEMORIA_DRIVER)
-        .config("spark.sql.shuffle.partitions", "8")   
-        .config("spark.ui.showConsoleProgress", "false")
+        .config("spark.ui.enabled", "false")       
         .getOrCreate()
     )
     spark.sparkContext.setLogLevel("ERROR")
     return spark
 
 
-def leer_libros(spark, carpeta):
+def leer_libros(sc, carpeta):
     patron = os.path.join(os.path.abspath(carpeta), "*.txt")
-    pares = spark.sparkContext.wholeTextFiles(patron)         
-    filas = pares.map(lambda p: (os.path.basename(p[0])[:-4], p[1]))
-    return spark.createDataFrame(filas, ["id", "texto"]).repartition(8)
+    return (sc.wholeTextFiles(patron, minPartitions=8)
+              .map(lambda par: (os.path.basename(par[0])[:-4], par[1])))
 
 
-def construir_vectores(df, stopwords):
-    df = df.withColumn("texto", F.translate("texto", string.punctuation, ""))
-    # Minúsculas y separación por espacios en blanco.
-    df = RegexTokenizer(inputCol="texto", outputCol="palabras",
-                        pattern=r"\s+", toLowercase=True).transform(df)
-    df = StopWordsRemover(inputCol="palabras", outputCol="relevantes",
-                          stopWords=stopwords).transform(df).select("id", "relevantes")
+def etapa_1_tf(libros, stopwords_bc):
+    tabla = str.maketrans("", "", string.punctuation)    
 
-    modelo_cv = CountVectorizer(inputCol="relevantes", outputCol="tf").fit(df)
-    df = modelo_cv.transform(df)
-    df = IDF(inputCol="tf", outputCol="tfidf").fit(df).transform(df)
-    df = Normalizer(inputCol="tfidf", outputCol="norm", p=2.0).transform(df)
-    return df.select("id", "tfidf", "norm"), modelo_cv.vocabulary
+    def mapear(par):
+        id_libro, texto = par
+        parados = stopwords_bc.value
+        for palabra in texto.lower().translate(tabla).split():
+            if palabra not in parados:
+                yield (id_libro, palabra), 1
+
+    return libros.flatMap(mapear).reduceByKey(lambda a, b: a + b)
 
 
-def calcular_similitudes(spark, df_vectores):
-    filas = sorted(df_vectores.select("id", "norm").collect(), key=lambda r: int(r["id"]))
-    ids = [r["id"] for r in filas]
-    vectores = [(r["norm"].indices, r["norm"].values) for r in filas]
-    difusion = spark.sparkContext.broadcast(vectores)
+def etapa_2_df(tf):
+    return tf.map(lambda kv: (kv[0][1], 1)).reduceByKey(lambda a, b: a + b)
 
-    def fila_de_similitudes(i):
-        idx_a, val_a = difusion.value[i]
-        fila = []
-        for idx_b, val_b in difusion.value:
-            _, pos_a, pos_b = np.intersect1d(idx_a, idx_b, assume_unique=True, return_indices=True)
-            fila.append(float(np.dot(val_a[pos_a], val_b[pos_b])))
-        return i, fila
 
-    n = len(ids)
-    resultado = spark.sparkContext.parallelize(range(n), 8).map(fila_de_similitudes).collect()
-    matriz = [None] * n
-    for i, fila in resultado:
-        matriz[i] = [round(v, 6) for v in fila]
-    difusion.unpersist()
-    return ids, matriz
+def etapa_3_pesos(tf, df, n_libros):
+    por_palabra = tf.map(lambda kv: (kv[0][1], (kv[0][0], kv[1])))    
+
+    def calcular(par):
+        palabra, ((id_libro, tf_valor), df_valor) = par
+        return (id_libro, palabra), tf_valor * math.log((n_libros + 1) / (df_valor + 1))
+
+    return por_palabra.join(df).map(calcular).filter(lambda kv: kv[1] > 0)
+
+
+def etapa_4_normalizar(pesos):
+    normas = (pesos.map(lambda kv: (kv[0][0], kv[1] ** 2))
+                    .reduceByKey(lambda a, b: a + b)
+                    .mapValues(math.sqrt))
+
+    por_libro = pesos.map(lambda kv: (kv[0][0], (kv[0][1], kv[1])))    
+
+    def dividir(par):
+        id_libro, ((palabra, peso), norma) = par
+        return palabra, (id_libro, peso / norma)
+
+    return por_libro.join(normas).map(dividir)
+
+
+def etapa_5_similitudes(normalizados):
+    def pares(kv):
+        palabra, libros = kv
+        libros = sorted(libros)
+        for i in range(len(libros)):
+            for j in range(i, len(libros)):
+                yield (libros[i][0], libros[j][0]), libros[i][1] * libros[j][1]
+
+    return normalizados.groupByKey().flatMap(pares).reduceByKey(lambda a, b: a + b)
 
 
 def _escribir_json(ruta, objeto):
@@ -96,43 +106,60 @@ def _escribir_json(ruta, objeto):
 
 
 def calcular_matriz(carpeta_libros=CARPETA_LIBROS, carpeta_datos=CARPETA_DATOS):
-    hay_carpeta = os.path.isdir(carpeta_libros)
-    n_archivos = len([f for f in os.listdir(carpeta_libros) if f.endswith(".txt")]) if hay_carpeta else 0
-    if n_archivos < 2:
+    if os.path.isdir(carpeta_libros):
+        ids = sorted((f[:-4] for f in os.listdir(carpeta_libros) if f.endswith(".txt")), key=int)
+    else:
+        ids = []
+    if len(ids) < 2:
         raise ValueError("Necesitas al menos 2 libros descargados para calcular similitudes.")
 
     inicio = time.time()
     with _candado:
         spark = crear_spark()
+        sc = spark.sparkContext
+        stopwords_bc = sc.broadcast(frozenset(cargar_stopwords()))
+        en_cache = []
         try:
-            df = leer_libros(spark, carpeta_libros)
-            df_vectores, vocabulario = construir_vectores(df, cargar_stopwords())
-            df_vectores.cache()
-            df_vectores.count()                              # materializa el caché
-            ids, matriz = calcular_similitudes(spark, df_vectores)
-            vectores = {r["id"]: r["tfidf"] for r in df_vectores.select("id", "tfidf").collect()}
-        finally:
-            spark.stop()
+            libros = leer_libros(sc, carpeta_libros)
 
+            tf = etapa_1_tf(libros, stopwords_bc).cache()
+            en_cache.append(tf)
+            df = etapa_2_df(tf)
+            vocabulario = sorted(df.keys().collect())
+
+            pesos = etapa_3_pesos(tf, df, len(ids)).cache()
+            en_cache.append(pesos)
+            normalizados = etapa_4_normalizar(pesos).cache()
+            en_cache.append(normalizados)
+
+            similitudes = etapa_5_similitudes(normalizados).collect()
+            lista_pesos = pesos.collect()
+        finally:
+            for rdd in en_cache:
+                rdd.unpersist()
+            stopwords_bc.unpersist()
+
+    n = len(ids)
+    posicion = {id_: i for i, id_ in enumerate(ids)}
+    matriz = [[0.0] * n for _ in range(n)]
+    for (a, b), valor in similitudes:
+        matriz[posicion[a]][posicion[b]] = matriz[posicion[b]][posicion[a]] = round(valor, 6)
+
+    indice = {palabra: i for i, palabra in enumerate(vocabulario)}
     catalogo = cargar_catalogo(carpeta_libros)
-    libros = {}
-    for id_ in ids:
-        v = vectores[id_]
-        pares = [(int(i), round(float(w), 6)) for i, w in zip(v.indices, v.values) if w > 0]
-        libros[id_] = {
-            "titulo": catalogo.get(id_, id_),
-            "indices": [i for i, _ in pares],
-            "pesos": [w for _, w in pares],
-        }
+    libros_json = {id_: {"titulo": catalogo.get(id_, id_), "indices": [], "pesos": []} for id_ in ids}
+    for (id_libro, palabra), peso in sorted(lista_pesos, key=lambda p: indice[p[0][1]]):
+        libros_json[id_libro]["indices"].append(indice[palabra])
+        libros_json[id_libro]["pesos"].append(round(peso, 6))
 
     os.makedirs(carpeta_datos, exist_ok=True)
     _escribir_json(os.path.join(carpeta_datos, "vectores.json"),
-                   {"vocabulario": vocabulario, "libros": libros})
+                   {"vocabulario": vocabulario, "libros": libros_json})
     _escribir_json(os.path.join(carpeta_datos, "matriz_similitudes.json"),
-                   {"ids": ids, "titulos": [libros[i]["titulo"] for i in ids], "matriz": matriz})
+                   {"ids": ids, "titulos": [libros_json[i]["titulo"] for i in ids], "matriz": matriz})
 
     return {
-        "n_libros": len(ids),
+        "n_libros": n,
         "tam_vocabulario": len(vocabulario),
         "segundos": round(time.time() - inicio, 1),
     }

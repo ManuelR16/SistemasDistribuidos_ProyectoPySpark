@@ -4,7 +4,6 @@
   <form method="post" action="/calcular">
     <button type="submit">Calcular</button>
   </form>
-  <p class="nota">Puede tardar de 20 a 60 segundos: Spark tiene que arrancar y procesar los libros.</p>
 
   {% if error_calculo %}
     <p class="error">{{ error_calculo }}</p>
@@ -16,8 +15,6 @@
       <strong>{{ "{:,}".format(resumen.tam_vocabulario) }}</strong> palabras distintas,
       en <strong>{{ resumen.segundos }} s</strong>.
     </p>
-  {% elif matriz %}
-    <p class="estado">Última matriz calculada: {{ matriz.calculada }} · {{ matriz.n }} libros.</p>
   {% endif %}
 
   {% if matriz and total_libros != matriz.n %}
